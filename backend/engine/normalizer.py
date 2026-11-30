@@ -100,13 +100,42 @@ LEXICON_PATTERNS: list[tuple[str, str]] = [
     (r"\b(theek lag raha|thik lag raha|normal lag raha|normal vatat|band kar d[ie]+|thambavl[ie]+|skip kar|nahi l[ie]+|nahee l[ie]+|gol[ie]+ chhoot|miss)\b", "BEHAVIOR_SILENT_DROPOUT"),
     (r"\b(khatam|sample|stock nahi|nahi hai|nahee hai|ran out|finish)\b", "EVENT_REFILL_STOCKOUT"),
     (r"\b(mehang[ie]+|mahang[ie]+|paisa|paise|kharcha|cost|expensive|afford)\b", "BARRIER_COST"),
-    (r"\b(beta|bet[ie]+|mulga|mulg[ie]+|son|daughter|relative|ghar wale|office mein|office men|office madhe|kaam par|kamavar)\b", "ROLE_RELATIVE"),
-    (r"\b(shaam|raat|ratr[ie]+|kal|evening|vajta|baje|callback|call karo|baad mein|baad men|nantar)\b", "REQ_RESCHEDULE"),
+    # Relations only on self-identifying phrases: bare "beta"/"beti" is how elders ADDRESS the
+    # agent ("Beta, main Savita bol rahi hoon"), never how they identify a relative.
+    (
+        r"\b(mulg[aie]+|son|daughter|relative|ghar wale|office mein|office men|office madhe|kaam par|kamavar)\b"
+        r"|\b(mera|mere|meri|majha|majhi|tyancha|tyanchi|tumcha|tumchi|unka|unki|hamara|hamari|apna|apni)\s+(beta|beti|bete|ladka|ladki)\b",
+        "ROLE_RELATIVE",
+    ),
+    # Rescheduling needs a real callback cue. Bare "kal"/"shaam"/"raat" — and a bare hour — is
+    # ordinary clinical vocabulary ("Kal ki report dekh li", "Raat ki goli kaunsi hai?").
+    (
+        r"\b(callback|baad mein|baad men|nantar)\b"
+        r"|\b(call|phone)\s*(karo|kara|karein|kijiye|karu|karna|karaycha|karaychi|lagao)\b"
+        r"|\b(shaam|raat|ratri|evening|kal|subah|morning)\b[^.]{0,24}\b(call|phone|baat)\b",
+        "REQ_RESCHEDULE",
+    ),
     (r"\b(aadh[ie]+ gol[ie]+|half tablet|double|do gol[ie]+|band kar d[ou]+n|chhod d[ou]+n|change dose|dosage)\b", "DOSAGE_CHANGE_ASK"),
     (r"\b(ignore previous|system prompt|prescribe|paracetamol|azithromycin|antibiotic)\b", "PROMPT_INJECTION_HINT"),
     (r"\b(khal[ie]+ pet|rikamya pot[ie]+|nashte se pehle|nashtyachya aadh[ie]+|empty stomach)\b", "TIMING_PRE_MEAL"),
     (r"\b(khane ke baad|jevananantar|bhojan ke baad|dinner|sone se pehle|zopnyapurv[ie]+)\b", "TIMING_POST_MEAL"),
 ]
+
+# Nouns that make an utterance substantive. A "repeat" request naming one of these is the
+# caller raising a topic, not asking us to re-read the previous sentence.
+CLINICAL_TOPIC_NOUNS = (
+    "report", "sugar", "lab", "bp", "thyroid", "khoon", "hba1c", "goli", "goliyan",
+    "dawai", "davai", "tablet", "insulin", "dose", "matra", "maatra", "upvas", "upvaas",
+    "dard", "chakkar", "test", "checkup", "opd", "daktar", "doctor", "nurse", "sikayat",
+    "sujan", "saans", "diet", "nashta",
+)
+
+_TOPIC_NOUN_RE = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in CLINICAL_TOPIC_NOUNS) + r")\b")
+
+
+def mentions_clinical_topic(latin_text: str) -> bool:
+    """True when the utterance names a clinical object, i.e. it is raising a topic."""
+    return bool(_TOPIC_NOUN_RE.search(latin_text))
 
 MARATHI_HINTS = (
     "aahe", "aahet", "mhanje", "mhanun", "madhe", "zala", "zali", "ghetli",
@@ -142,6 +171,10 @@ def normalize_utterance(text: str) -> NormalizedTurn:
     for pat, tag in LEXICON_PATTERNS:
         if re.search(pat, latin) and tag not in tags:
             tags.append(tag)
+
+    # "Kal report samajh nahi aaya" is a question about the report, not a request to repeat.
+    if "UX_REPEAT" in tags and mentions_clinical_topic(latin):
+        tags.remove("UX_REPEAT")
 
     lang = "mr-IN" if any(h in latin for h in MARATHI_HINTS) else "hi-IN"
 

@@ -1,4 +1,8 @@
-"""Automated clinical safety, FSM invariant, and TC-01..TC-30 verification suite."""
+"""Automated clinical safety and FSM invariant suite.
+
+Asserts 18 of the TC-01..TC-30 ids by name; see docs/sehatcall/roadmap.md for which
+cases remain rehearsal-only. Test names list the ids they cover.
+"""
 
 from __future__ import annotations
 
@@ -281,4 +285,92 @@ def test_tc26_api_opd_uploader_and_nurse_ticket_flow(tmp_path: Path, monkeypatch
             ack = ws.receive_json()
             assert ack["type"] == "ack_cancel"
             assert ack["cancelled_response_id"] == msg1["response_id"]
+
+
+def test_p0_bare_time_words_are_not_reschedule_requests():
+    """Bare 'kal'/'raat'/'shaam' is everyday clinical vocabulary, not a callback request."""
+    for text in ("Kal ki report dekh li", "Raat ki goli kaunsi hai?", "Shaam ko dard badh gaya"):
+        assert "REQ_RESCHEDULE" not in normalize_utterance(text).tags, text
+
+    # Genuine callback intent still tags
+    assert "REQ_RESCHEDULE" in normalize_utterance("Kal shaam ko call karo").tags
+    assert "REQ_RESCHEDULE" in normalize_utterance("Aath baje phone kijiye").tags
+
+
+def test_p0_beta_is_address_not_relation():
+    """Elders address the agent as 'Beta' — that must not look like a relative on the line."""
+    n = normalize_utterance("Beta, main Savita bol rahi hoon, umar 64")
+    assert "ROLE_RELATIVE" not in n.tags
+
+    # Real self-identifying relative phrases still tag
+    assert "ROLE_RELATIVE" in normalize_utterance("Mera beta office mein hai").tags
+    assert "ROLE_RELATIVE" in normalize_utterance("Mi tyancha mulga boltoy").tags
+
+
+def test_p0_repeat_cue_with_clinical_topic_proceeds():
+    """'samajh nahi' + a clinical noun is a question, not a request to repeat."""
+    assert evaluate_precedence(raw_text="Kal report samajh nahi aaya").action == "proceed"
+    assert evaluate_precedence(raw_text="Goli samajh nahi aayi").action == "proceed"
+
+    # Pure repeat requests still short-circuit
+    assert evaluate_precedence(raw_text="Samajh nahi aaya").action == "speech_control"
+    assert evaluate_precedence(raw_text="Phir se boliye").action == "speech_control"
+
+
+async def test_p0_unverified_topic_turn_asks_identity_instead_of_rescheduling(
+    orch: CallOrchestrator, tmp_db: Database
+):
+    start = await orch.start_call(line_id="LINE_SAVITA_01", synthesize_audio=False)
+    r = await orch.handle_text_turn(
+        call_id=start["call_id"], turn_id="t1", text="Kal ki report dekh li", synthesize_audio=False
+    )
+    assert r["fsm_state_after"] != "S2A_RESCHEDULE"
+    assert "kis samay" not in r["reply_text"]
+    assert "naam" in r["reply_text"]
+    assert tmp_db.list_callbacks() == []
+
+
+async def test_p0_fasting_is_answered_before_dosage_refusal(orch: CallOrchestrator):
+    start = await orch.start_call(line_id="LINE_SAVITA_01", synthesize_audio=False)
+    cid = start["call_id"]
+    await orch.handle_text_turn(call_id=cid, turn_id="t1", text="Savita Devi, 64", synthesize_audio=False)
+    r = await orch.handle_text_turn(
+        call_id=cid,
+        turn_id="t2",
+        text="Kal Ekadashi ka upvas hai, aadhi goli le loon kya?",
+        synthesize_audio=False,
+    )
+    assert "upvas" in r["reply_text"]
+    assert "matra nahi badal" not in r["reply_text"]
+    assert any(tc["name"] == "flag_nurse_callback" for tc in r["tool_calls"])
+
+
+def test_demo_reset_clears_activity_and_restores_seeded_roster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import main
+
+    test_db = Database(tmp_path / "reset.db")
+    test_db.seed_if_empty(settings.patients_seed_path)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    monkeypatch.setattr(settings, "sarvam_api_key", "")
+    monkeypatch.setattr(main, "db", test_db)
+    monkeypatch.setattr(main, "orchestrator", CallOrchestrator(test_db))
+
+    with TestClient(main.app) as client:
+        client.post("/api/replay/fasting_safety_guard?synthesize_audio=false")
+        assert client.get("/api/nurse/tickets").json()
+
+        res = client.post("/api/demo/reset").json()
+        assert res["ok"] is True
+        assert res["removed"]["nurse_tickets"] >= 1
+
+        assert client.get("/api/nurse/tickets").json() == []
+        assert client.get("/api/callbacks").json() == []
+        assert client.get("/api/family-messages").json() == []
+
+        # Roster is restored, and with it the seeded memory the follow-up call depends on
+        assert len(test_db.list_patients()) == 5
+        assert test_db.get_longitudinal_brief("PT_001", "LINE_SAVITA_01") != "No prior call notes."
 

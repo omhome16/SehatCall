@@ -27,6 +27,8 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
   const [speakerSafe, setSpeakerSafe] = useState(true);
   const [pttRecording, setPttRecording] = useState(false);
   const [micPermissionError, setMicPermissionError] = useState<string | null>(null);
+  const [micMuted, setMicMuted] = useState(false);
+  const [ttsProvider, setTtsProvider] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -45,6 +47,17 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
   const hasServerStt = Boolean(
     providers?.stt.sarvam || providers?.stt.groq_whisper || providers?.stt.local_faster_whisper,
   );
+
+  // Which speech engine is actually live right now — surfaced on the handset so a missing
+  // key or an unsupported browser is never a silent dead end on stage.
+  const browserSttAvailable = Boolean(
+    (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition,
+  );
+  const sttMode: 'server' | 'browser' | 'none' = hasServerStt
+    ? 'server'
+    : browserSttAvailable
+      ? 'browser'
+      : 'none';
 
   const nextTurnId = () => {
     turnCounterRef.current += 1;
@@ -129,6 +142,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
       setPlaybackSpeed(t.playback_speed);
       setFsmState(t.fsm_state_after);
       setVerifiedPatientId(t.verified_patient_id);
+      setTtsProvider(t.providers?.tts ?? null);
       if (t.family_sms_preview) {
         setFamilySmsPreview(t.family_sms_preview);
       }
@@ -255,6 +269,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
       callStatus === 'active' &&
       voiceMode === 'vad' &&
       hasServerStt &&
+      !micMuted &&
       !(speakerSafe && isPlayingAudio) &&
       !isProcessingTurn;
 
@@ -263,11 +278,11 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
     } else if (!shouldListen && vad.listening) {
       vad.pause();
     }
-  }, [callStatus, voiceMode, hasServerStt, speakerSafe, isPlayingAudio, isProcessingTurn, vad]);
+  }, [callStatus, voiceMode, hasServerStt, micMuted, speakerSafe, isPlayingAudio, isProcessingTurn, vad]);
 
   // Zero-key browser SpeechRecognition fallback when user selects VAD/PTT without server STT keys
   useEffect(() => {
-    if (hasServerStt || callStatus !== 'active' || voiceMode !== 'vad') {
+    if (hasServerStt || micMuted || callStatus !== 'active' || voiceMode !== 'vad') {
       if (speechRecRef.current) {
         try { speechRecRef.current.stop(); } catch {}
         speechRecRef.current = null;
@@ -308,7 +323,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
     return () => {
       try { rec.stop(); } catch {}
     };
-  }, [hasServerStt, callStatus, voiceMode, language, speakerSafe, isPlayingAudio, sendTextTurn]);
+  }, [hasServerStt, micMuted, callStatus, voiceMode, language, speakerSafe, isPlayingAudio, sendTextTurn]);
 
   // Call timer
   useEffect(() => {
@@ -342,6 +357,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
       setFamilySmsPreview(null);
       setLastTranscript('');
       setMicPermissionError(null);
+      setMicMuted(false);
 
       if (direction === 'inbound_missed_call') {
         setCallStatus('ringback');
@@ -365,6 +381,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
       setPlaybackSpeed(data.playback_speed);
       setVerifiedPatientId(null);
       setFsmState(data.fsm_state);
+      setTtsProvider(data.tts_provider ?? null);
       setLastCaption(data.reply_text);
       openWebSocket(data.call_id);
       onCallMetaChange();
@@ -391,6 +408,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
 
   const startPtt = useCallback(async () => {
     stopAudio(true);
+    if (micMuted) return;
     if (!hasServerStt) {
       const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       if (SpeechRec) {
@@ -427,7 +445,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
       setMicPermissionError('Microphone permission denied');
       setVoiceMode('text');
     }
-  }, [hasServerStt, language, sendTextTurn, stopAudio]);
+  }, [hasServerStt, micMuted, language, sendTextTurn, stopAudio]);
 
   const stopPtt = useCallback(() => {
     setPttRecording(false);
@@ -455,6 +473,37 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
     }
   }, [hasServerStt, sendAudioSegment]);
 
+  const toggleMicMute = useCallback(() => {
+    setMicMuted((prev) => {
+      const next = !prev;
+      if (next) setPttRecording(false);
+      return next;
+    });
+  }, []);
+
+  const resetLocalState = useCallback(() => {
+    stopAudio(false);
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    vad.pause();
+    callIdRef.current = null;
+    setCallId(null);
+    setCallStatus('idle');
+    setCallSeconds(0);
+    setRingbackCountdown(0);
+    setVerifiedPatientId(null);
+    setFsmState('S1_GREETING_LANG_LOCK');
+    setTtsProvider(null);
+    setLastCaption('');
+    setLastTranscript('');
+    setFamilySmsPreview(null);
+    setPttRecording(false);
+    setMicMuted(false);
+    setIsProcessingTurn(false);
+  }, [stopAudio, vad]);
+
   return {
     callId,
     callStatus,
@@ -479,8 +528,13 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
     pttRecording,
     startPtt,
     stopPtt,
+    micMuted,
+    toggleMicMute,
+    sttMode,
+    ttsProvider,
     startCall,
     hangUp,
+    resetLocalState,
     stopAudio: () => stopAudio(true),
     toggleSlow: () => sendTextTurn('', 'toggle_slow_mode', 'ui'),
     repeatLast: () => sendTextTurn('', 'repeat_last', 'ui'),
@@ -492,6 +546,7 @@ export function useVoiceCall({ providers, onTurnCommitted, onCallMetaChange }: U
       setPlaybackSpeed(last?.playback_speed || 0.9);
       setFsmState(last?.fsm_state_after || startResp.fsm_state);
       setVerifiedPatientId(last?.verified_patient_id || null);
+      setTtsProvider(last?.providers?.tts ?? startResp.tts_provider ?? null);
       setLastCaption(last?.reply_text || startResp.reply_text);
       setLastTranscript(last?.transcript || '');
       if (last?.family_sms_preview) setFamilySmsPreview(last.family_sms_preview);

@@ -12,26 +12,69 @@
 
 ---
 
-## Quick Start (Runs 100% Free With Zero API Keys Required)
+## Quick Start (macOS / Linux — runs 100% free with zero API keys)
+
+**Prerequisites**
+- **Python 3.12+** — `uv` downloads it for you if it is missing
+- **Node 20+** and npm
+- **uv** — `brew install uv` (macOS) or `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- **Chrome or Edge** for the keyless browser-speech fallback (see [Known limitations](#known-limitations-named-not-hidden))
 
 ### 1. Backend (`FastAPI` + `SQLite WAL` + `Edge-TTS`)
-```powershell
+```bash
 cd backend
 uv sync --extra dev
-uv run uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+uv run uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-*(Optional: copy `backend/.env.example` to `backend/.env` and add `GEMINI_API_KEY`, `GROQ_API_KEY`, or `SARVAM_API_KEY`—or enter them at runtime via the **API Keys** button in the top bar.)*
+
+Leave `--reload` **off** for a demo run: call sessions live in memory, so a reload drops any call in progress. The SQLite database reseeds itself on startup, so a fresh clone needs no migration step.
+
+*(Optional: copy `backend/.env.example` to `backend/.env` and add `GEMINI_API_KEY`, `GROQ_API_KEY`, or `SARVAM_API_KEY` — or enter them at runtime via the **API Keys** button in the top bar. Nothing is required.)*
 
 ### 2. Frontend (`React + Vite + @ricky0123/vad-react`)
-```powershell
+In a second terminal:
+```bash
 cd frontend
 npm install
 npm run dev
 ```
 Open **http://localhost:5173** in Chrome or Edge.
 
-### 3. Run Automated Clinical & Safety Tests
-```powershell
+### 3. Run the automated tests
+```bash
 cd backend
 uv run pytest -v
 ```
+17 tests, no network or API keys needed.
+
+### Windows (PowerShell)
+The same commands work; only the shell syntax differs:
+```powershell
+cd backend
+uv sync --extra dev
+uv run uvicorn main:app --host 127.0.0.1 --port 8000
+
+cd frontend
+npm install
+npm run dev
+```
+
+---
+
+## Resetting the demo between runs
+
+Click **Reset Demo** in the header, or:
+```bash
+curl -X POST http://127.0.0.1:8000/api/demo/reset
+```
+It clears calls, turns, nurse tickets, callback requests and family messages, drops in-memory call sessions, and reseeds the 5-patient roster — keeping the database file itself, so the next call still has the seeded "Pichhli call yaad hai" history.
+
+---
+
+## Known limitations (named, not hidden)
+
+- **The 0.70 STT-confidence rule cannot fire on the default stack.** Sarvam Saaras and Groq Whisper return no per-utterance confidence score, so `stt_confidence` arrives as `None` and the threshold never triggers. What actually catches a bad turn is deterministic: empty or ultra-short segments, the 8-second silence timer, and forced binary confirmation on identity and teach-back slots.
+- **With no STT key, hands-free speech uses `webkitSpeechRecognition`, which exists only in Chrome and Edge.** Firefox and Safari fall back to Push-to-Talk or typed input — the handset states the active engine so this is never a silent dead end.
+- **TTS and server STT are network calls.** Sarvam and `edge-tts` both need internet. If they fail, the reply still renders as an approved caption and the browser's `speechSynthesis` takes over speaking; the call continues rather than going dead.
+- **Test coverage is a subset of the TC matrix.** 17 automated tests assert 18 of the `TC-01`–`TC-30` ids by name; the rest are rehearsal scripts. [Roadmap](docs/sehatcall/roadmap.md) lists the exact split.
+- **Single-process, in-memory call state.** Run one uvicorn worker. Restarting mid-call loses that call's session (the database writes already committed are kept).

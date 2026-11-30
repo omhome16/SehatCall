@@ -146,6 +146,14 @@ def workspace_snapshot() -> dict[str, Any]:
     }
 
 
+@app.post("/api/demo/reset")
+def reset_demo() -> dict[str, Any]:
+    """Cleans stage state without deleting the SQLite file: wipes call activity, reseeds roster."""
+    cleared_sessions = orchestrator.reset_sessions()
+    removed = db.reset_demo_state(settings.patients_seed_path)
+    return {"ok": True, "cleared_sessions": cleared_sessions, "removed": removed}
+
+
 @app.post("/api/providers/config")
 def configure_runtime_keys(req: ProviderKeysReq) -> dict[str, Any]:
     """Session-only in-memory runtime key configuration (never persisted to SQLite)."""

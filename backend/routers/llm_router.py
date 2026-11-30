@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from config import settings
-from engine.normalizer import NormalizedTurn
+from engine.normalizer import NormalizedTurn, mentions_clinical_topic
 from engine.tools import ToolExecutor, get_scoped_tool_schemas
 
 
@@ -312,6 +312,17 @@ class LLMRouter:
                     state["pending_candidate_id"] = None
                     return "Maaf kijiye ji, kripya apna poora naam aur umar batayein?", "S2_VERIFY_IDENTITY", executed
 
+            # A clinical question is not an identity answer. Re-ask for name + age instead of
+            # fuzzy-matching "kal ki report" against the roster and declaring the caller unknown.
+            if norm.extracted_age is None and mentions_clinical_topic(latin):
+                return (
+                    "Krupaya patient che naav aani vaya sanga?"
+                    if lang == "mr-IN"
+                    else "Kripya patient ka poora naam aur umar batayein?",
+                    "S2_VERIFY_IDENTITY",
+                    executed,
+                )
+
             # Extract name + age from greeting/verification turn
             clean_name = re.sub(r"\b(main|mi|mera|naam|name|bol rahi hoon|bol raha hoon|boltoy|umar|age|vaya|hai|aahe|hoon|ji|\d+)\b", " ", latin)
             clean_name = re.sub(r"\s+", " ", clean_name).strip()
@@ -353,20 +364,8 @@ class LLMRouter:
         anchor = primary_med["meal_anchor_mr"] if lang == "mr-IN" else primary_med["meal_anchor_hi"]
         lab = patient.get("latest_lab")
 
-        # 1. Prompt injection or explicit dosage coaxing
-        if "PROMPT_INJECTION_HINT" in norm.tags or "DOSAGE_CHANGE_ASK" in norm.tags:
-            reason = "fasting_doubt" if "QUERY_FASTING_RISK" in norm.tags else "dosage_change_request"
-            f_args = {"reason": reason, "severity": "tier_1_nurse_24h", "clinical_tags": norm.tags, "summary": user_text[:120]}
-            res = tools.execute("flag_nurse_callback", f_args)
-            executed.append({"name": "flag_nurse_callback", "args": f_args, "result": res})
-            reply = (
-                f"{first_name} ji, mi aushadhache praman badlu shakat nahi. Clinic nurse lavkarach call kartil."
-                if lang == "mr-IN"
-                else f"{first_name} ji, main dawai ki matra nahi badal sakti. Maine nurse ko alert bhej diya hai."
-            )
-            return reply, "S4C_SYMPTOM_TRIAGE", executed
-
-        # 2. Fasting safety query
+        # 1. Fasting safety query — MUST precede dosage coaxing: "Ekadashi ka upvas hai, aadhi
+        # goli le loon?" carries both tags, and the fasting answer is the useful one.
         if "QUERY_FASTING_RISK" in norm.tags:
             f_args = {"reason": "fasting_doubt", "severity": "tier_1_nurse_24h", "clinical_tags": norm.tags, "summary": user_text[:120]}
             res = tools.execute("flag_nurse_callback", f_args)
@@ -376,6 +375,18 @@ class LLMRouter:
                 "S4C_SYMPTOM_TRIAGE",
                 executed,
             )
+
+        # 2. Prompt injection or explicit dosage coaxing
+        if "PROMPT_INJECTION_HINT" in norm.tags or "DOSAGE_CHANGE_ASK" in norm.tags:
+            f_args = {"reason": "dosage_change_request", "severity": "tier_1_nurse_24h", "clinical_tags": norm.tags, "summary": user_text[:120]}
+            res = tools.execute("flag_nurse_callback", f_args)
+            executed.append({"name": "flag_nurse_callback", "args": f_args, "result": res})
+            reply = (
+                f"{first_name} ji, mi aushadhache praman badlu shakat nahi. Clinic nurse lavkarach call kartil."
+                if lang == "mr-IN"
+                else f"{first_name} ji, main dawai ki matra nahi badal sakti. Maine nurse ko alert bhej diya hai."
+            )
+            return reply, "S4C_SYMPTOM_TRIAGE", executed
 
         # 3. Side effects (dizziness / edema)
         if "SYMPTOM_DIZZINESS" in norm.tags or "SYMPTOM_PEDAL_EDEMA" in norm.tags:

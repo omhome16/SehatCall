@@ -37,7 +37,7 @@
 - `backend/routers/tts_router.py` — `Sarvam Bulbul -> keyless edge-tts (hi/mr Neural -10%/-25%) -> silent caption fallback` router.
 - `backend/routers/vision_opd.py` — `POST /api/prescriptions/ingest` using Gemini Flash Vision (+ deterministic sample parser fallback) to produce human-editable OPD profile JSON.
 - `backend/main.py` — FastAPI app, CORS, REST endpoints (`/api/health`, `/api/lines`, `/api/patients`, `/api/calls`, `/api/nurse/tickets`, `/api/prescriptions/ingest`, `/api/replay/{scenario}`), and WebSocket `/ws/call/{call_id}`.
-- `backend/tests/test_clinical_suite.py` — Automated `pytest` suite covering `TC-01`–`TC-30`, safety invariants, idempotency, `response_id` cancellation, and router failovers.
+- `backend/tests/test_clinical_suite.py` — Automated `pytest` suite covering a named subset of `TC-01`–`TC-30` (18 ids by name, 17 tests), safety invariants, idempotency, `response_id` cancellation, and router failovers.
 
 ### Frontend (`frontend/`)
 - `frontend/package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `src/index.css` — React + TypeScript + Vite + Tailwind CSS + `@ricky0123/vad-react` + `lucide-react`.

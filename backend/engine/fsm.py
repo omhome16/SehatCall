@@ -39,6 +39,12 @@ class CallOrchestrator:
         self.tts = TTSRouter()
         self._sessions: dict[str, dict[str, Any]] = {}
 
+    def reset_sessions(self) -> int:
+        """Drops every in-memory call session (used by the demo reset)."""
+        count = len(self._sessions)
+        self._sessions.clear()
+        return count
+
     def get_session(self, call_id: str) -> dict[str, Any]:
         if call_id not in self._sessions:
             call = self.db.get_call(call_id)

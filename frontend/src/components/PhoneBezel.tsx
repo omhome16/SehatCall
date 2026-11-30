@@ -36,6 +36,10 @@ interface PhoneBezelProps {
   vadListening: boolean;
   userSpeaking: boolean;
   vadError: string | null;
+  micMuted: boolean;
+  onToggleMicMute: () => void;
+  sttMode: 'server' | 'browser' | 'none';
+  ttsProvider: string | null;
   voiceMode: VoiceMode;
   onVoiceModeChange: (mode: VoiceMode) => void;
   speakerSafe: boolean;
@@ -81,6 +85,10 @@ export function PhoneBezel({
   vadListening,
   userSpeaking,
   vadError,
+  micMuted,
+  onToggleMicMute,
+  sttMode,
+  ttsProvider,
   voiceMode,
   onVoiceModeChange,
   speakerSafe,
@@ -98,6 +106,7 @@ export function PhoneBezel({
   onRunReplay,
 }: PhoneBezelProps) {
   const [textInput, setTextInput] = useState('');
+  const [captionsVisible, setCaptionsVisible] = useState(true);
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -111,6 +120,14 @@ export function PhoneBezel({
     onSendText(textInput.trim());
     setTextInput('');
   };
+
+  const speechEngineLabel = micMuted
+    ? 'Mic Muted'
+    : {
+        server: vadListening ? 'Hands-Free Silero VAD Active (1.4s pause)' : 'VAD Paused',
+        browser: 'Browser Speech Recognition (no STT key)',
+        none: 'No speech engine available',
+      }[sttMode];
 
   return (
     <div className="flex flex-col gap-3">
@@ -161,7 +178,7 @@ export function PhoneBezel({
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B6E68] px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#095954]"
               >
                 <PhoneIncoming className="h-4 w-4" />
-                Simulate Weekly Outbound Call
+                Simulate Incoming Weekly Call
               </button>
 
               <button
@@ -177,7 +194,7 @@ export function PhoneBezel({
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D6E2DF] bg-white px-4 py-2 text-xs font-semibold text-[#102421] hover:bg-[#F7FAF9]"
               >
                 <Phone className="h-3.5 w-3.5 text-[#1E4E8C]" />
-                Direct Call SehatCall (Patient / Relative)
+                Call SehatCall
               </button>
             </div>
           </div>
@@ -250,26 +267,47 @@ export function PhoneBezel({
               </div>
             </div>
 
-            {/* Live Approved Captions */}
+            {/* Live Approved Captions (toggleable) */}
             <div className="rounded-2xl border border-[#DCE8E5] bg-[#F7FAF9] p-3 space-y-2">
-              {lastTranscript && (
-                <div className="text-right">
-                  <span className="inline-block rounded-xl bg-[#EBF2FA] px-2.5 py-1.5 text-xs text-[#1E4E8C]">
-                    {lastTranscript}
-                  </span>
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[#0B6E68]">
+                <span className="inline-flex items-center gap-1">
+                  <ShieldCheck className="h-3 w-3" /> Approved Voice Output
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="font-mono text-[#4F6B66]">{playbackSpeed}x speed</span>
+                  <button
+                    type="button"
+                    onClick={() => setCaptionsVisible((v) => !v)}
+                    aria-pressed={captionsVisible}
+                    className="rounded-md border border-[#C7D8D4] bg-white px-1.5 py-0.5 text-[10px] font-bold normal-case text-[#4F6B66] hover:border-[#0B6E68] hover:text-[#0B6E68]"
+                  >
+                    {captionsVisible ? 'Hide CC' : 'Show CC'}
+                  </button>
+                </span>
+              </div>
+              {ttsProvider === 'captions-only' && (
+                <div className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800">
+                  Voice audio unavailable — reply shown as captions. The call continues.
                 </div>
               )}
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase text-[#0B6E68]">
-                  <span className="inline-flex items-center gap-1">
-                    <ShieldCheck className="h-3 w-3" /> Approved Voice Output
-                  </span>
-                  <span className="font-mono">{playbackSpeed}x speed</span>
-                </div>
-                <p className="text-sm font-medium leading-snug text-[#102421]">
-                  {lastCaption || 'Connecting...'}
+              {captionsVisible ? (
+                <>
+                  {lastTranscript && (
+                    <div className="text-right">
+                      <span className="inline-block rounded-xl bg-[#EBF2FA] px-2.5 py-1.5 text-xs text-[#1E4E8C]">
+                        {lastTranscript}
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-sm font-medium leading-snug text-[#102421]">
+                    {lastCaption || 'Connecting...'}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] italic text-[#4F6B66]">
+                  Captions hidden — the call continues normally.
                 </p>
-              </div>
+              )}
             </div>
 
             {/* Family SMS Preview Toast */}
@@ -281,10 +319,10 @@ export function PhoneBezel({
             )}
 
             {/* Senior-Friendly Action Buttons */}
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-5 gap-1.5">
               <button
                 onClick={onToggleSlow}
-                className={`flex flex-col items-center justify-center rounded-xl border py-2 text-[11px] font-bold ${
+                className={`flex flex-col items-center justify-center rounded-xl border py-2 text-[10px] font-bold ${
                   playbackSpeed <= 0.8
                     ? 'border-[#0B6E68] bg-[#E6F4F1] text-[#0B6E68]'
                     : 'border-[#D6E2DF] bg-white text-[#102421]'
@@ -295,21 +333,33 @@ export function PhoneBezel({
               </button>
               <button
                 onClick={onRepeatLast}
-                className="flex flex-col items-center justify-center rounded-xl border border-[#D6E2DF] bg-white py-2 text-[11px] font-bold text-[#102421] hover:bg-[#F7FAF9]"
+                className="flex flex-col items-center justify-center rounded-xl border border-[#D6E2DF] bg-white py-2 text-[10px] font-bold text-[#102421] hover:bg-[#F7FAF9]"
               >
                 <RotateCcw className="mb-0.5 h-4 w-4" />
                 Repeat
               </button>
               <button
+                onClick={onToggleMicMute}
+                aria-pressed={micMuted}
+                className={`flex flex-col items-center justify-center rounded-xl border py-2 text-[10px] font-bold ${
+                  micMuted
+                    ? 'border-[#B45309] bg-amber-50 text-[#B45309]'
+                    : 'border-[#D6E2DF] bg-white text-[#102421] hover:bg-[#F7FAF9]'
+                }`}
+              >
+                {micMuted ? <MicOff className="mb-0.5 h-4 w-4" /> : <Mic className="mb-0.5 h-4 w-4" />}
+                {micMuted ? 'Muted' : 'Mute'}
+              </button>
+              <button
                 onClick={onStopAudio}
-                className="flex flex-col items-center justify-center rounded-xl border border-[#D6E2DF] bg-white py-2 text-[11px] font-bold text-[#B45309] hover:bg-amber-50"
+                className="flex flex-col items-center justify-center rounded-xl border border-[#D6E2DF] bg-white py-2 text-[10px] font-bold text-[#B45309] hover:bg-amber-50"
               >
                 {isPlayingAudio ? <VolumeX className="mb-0.5 h-4 w-4" /> : <Volume2 className="mb-0.5 h-4 w-4" />}
                 Stop
               </button>
               <button
                 onClick={onHangUp}
-                className="flex flex-col items-center justify-center rounded-xl bg-[#B91C1C] py-2 text-[11px] font-bold text-white hover:bg-red-800"
+                className="flex flex-col items-center justify-center rounded-xl bg-[#B91C1C] py-2 text-[10px] font-bold text-white hover:bg-red-800"
               >
                 <PhoneOff className="mb-0.5 h-4 w-4" />
                 Hang Up
@@ -349,11 +399,18 @@ export function PhoneBezel({
                 </div>
               )}
 
+              {sttMode === 'none' && voiceMode !== 'text' && (
+                <div className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+                  No server STT key and this browser has no speech API. Use Typed Text, or add a
+                  Groq / Sarvam key under API Keys.
+                </div>
+              )}
+
               {voiceMode === 'vad' && (
                 <div className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5 text-xs border border-[#DCE8E5]">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#0B6E68]">
                     {vadListening ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5 text-[#4F6B66]" />}
-                    {vadListening ? 'Hands-Free Silero VAD Active (1.4s pause)' : 'VAD Paused'}
+                    {speechEngineLabel}
                   </span>
                   <span className="font-mono text-[10px] text-[#4F6B66]">{callId?.slice(0, 11)}</span>
                 </div>

@@ -201,6 +201,23 @@ class Database:
                 self._insert_patient_record(conn, p, now)
             return len(profiles)
 
+    def reset_demo_state(self, seed_path: str | Path | None = None) -> dict[str, int]:
+        """Clears all call activity and restores the pristine seeded roster.
+
+        The database file itself is kept (so the WAL schema survives and no restart is
+        needed). Seeded prior-call history is re-created, so the longitudinal-memory beat
+        still works on the next call. Uploaded OPD patients are removed too.
+        """
+        removed: dict[str, int] = {}
+        with self.transaction() as conn:
+            for table in ("family_messages", "nurse_tickets", "callback_requests", "call_turns", "calls"):
+                removed[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                conn.execute(f"DELETE FROM {table}")  # fixed table names, not user input
+            for table in ("lab_results", "medicines", "patients"):
+                conn.execute(f"DELETE FROM {table}")
+        removed["patients_reseeded"] = self.seed_if_empty(seed_path) if seed_path else 0
+        return removed
+
     def _insert_patient_record(self, conn: sqlite3.Connection, p: dict[str, Any], now: str) -> None:
         conn.execute(
             """
