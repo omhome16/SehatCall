@@ -374,3 +374,41 @@ def test_demo_reset_clears_activity_and_restores_seeded_roster(
         assert len(test_db.list_patients()) == 5
         assert test_db.get_longitudinal_brief("PT_001", "LINE_SAVITA_01") != "No prior call notes."
 
+
+def test_zero_key_startup_and_placeholder_env_handling(tmp_path: Path, monkeypatch):
+    import main
+    from config import Settings
+
+    env_settings = Settings(
+        _env_file=None,
+        gemini_api_key="your-gemini-api-key-here",
+        groq_api_key="your_groq_key",
+        sarvam_api_key="placeholder",
+        database_path=str(tmp_path / "clean_boot.db"),
+    )
+    assert env_settings.gemini_api_key == ""
+    assert env_settings.groq_api_key == ""
+    assert env_settings.sarvam_api_key == ""
+    assert env_settings.cors_origin_list()[0] == "http://localhost:3000"
+
+    clean_db = Database(env_settings.database_path)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    monkeypatch.setattr(settings, "sarvam_api_key", "")
+    monkeypatch.setattr(main, "db", clean_db)
+    monkeypatch.setattr(main, "orchestrator", CallOrchestrator(clean_db))
+
+    with TestClient(main.app) as client:
+        health = client.get("/api/health").json()
+        assert health["ok"] is True
+        workspace = client.get("/api/workspace").json()
+        assert len(workspace["patients"]) == 5
+
+        ingest = client.post(
+            "/api/prescriptions/ingest",
+            files={"file": ("slip.png", b"fake-png-bytes", "image/png")},
+        ).json()
+        assert ingest["provider"] == "deterministic-opd-parser"
+        assert "GEMINI_API_KEY not set" in ingest["notice"]
+
+

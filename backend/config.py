@@ -1,6 +1,7 @@
 """Application settings for SehatCall v2.0 backend."""
 
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,7 +32,16 @@ class Settings(BaseSettings):
     database_path: str = str(BASE_DIR / "data" / "sehatcall.db")
     patients_seed_path: str = str(BASE_DIR / "data" / "patients.json")
     demo_reference_now_ist: str = "2026-11-29T10:30:00+05:30"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173"
+
+    @field_validator("gemini_api_key", "groq_api_key", "sarvam_api_key", mode="before")
+    @classmethod
+    def _strip_placeholder_keys(cls, value: object) -> str:
+        text = str(value or "").strip()
+        lowered = text.lower()
+        if not text or lowered.startswith(("your_", "your-", "<", "placeholder", "changeme", "replace_")):
+            return ""
+        return text
 
     default_playback_speed: float = 0.9
     slow_playback_speed: float = 0.75

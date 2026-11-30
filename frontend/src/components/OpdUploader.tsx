@@ -27,6 +27,7 @@ export function OpdUploader({ onSavedAndCall }: OpdUploaderProps) {
   const [extracting, setExtracting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [providerUsed, setProviderUsed] = useState('');
+  const [notice, setNotice] = useState('');
   const [draft, setDraft] = useState<DraftProfile | null>(null);
   const [error, setError] = useState('');
 
@@ -39,6 +40,7 @@ export function OpdUploader({ onSavedAndCall }: OpdUploaderProps) {
 
   const handleExtract = async (overrideText?: string) => {
     setError('');
+    setNotice('');
     setExtracting(true);
     try {
       const form = new FormData();
@@ -53,6 +55,7 @@ export function OpdUploader({ onSavedAndCall }: OpdUploaderProps) {
       }
       const data = await res.json();
       setProviderUsed(data.provider);
+      setNotice(data.notice || '');
       setDraft(data.profile);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to extract prescription');
@@ -140,8 +143,15 @@ export function OpdUploader({ onSavedAndCall }: OpdUploaderProps) {
           />
         </div>
 
-        <div className="mt-3 flex items-center justify-between">
-          {error ? <span className="text-xs font-semibold text-[#B91C1C]">{error}</span> : <span />}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {error && <span className="text-xs font-semibold text-[#B91C1C]">{error}</span>}
+            {!error && notice && (
+              <span className="rounded-lg bg-[#FEF3C7] px-2.5 py-1 text-[11px] font-medium text-[#92400E]">
+                {notice}
+              </span>
+            )}
+          </div>
           <button
             onClick={() => handleExtract()}
             disabled={extracting || (!rawText.trim() && !file)}

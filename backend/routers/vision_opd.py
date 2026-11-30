@@ -75,7 +75,14 @@ async def extract_opd_preview(
 
     # Deterministic structured fallback when offline or without GEMINI_API_KEY
     parsed = _deterministic_opd_parse(raw_text or SAMPLE_OPD_SLIPS[0]["raw_text"])
-    return {"provider": "deterministic-opd-parser", "requires_review": True, "profile": parsed}
+    notice = ""
+    if not settings.gemini_api_key:
+        notice = (
+            "GEMINI_API_KEY not set — image OCR unavailable; loaded local sample/text parser fallback."
+            if file_bytes and not raw_text.strip()
+            else "GEMINI_API_KEY not set — extracted locally via deterministic OPD parser."
+        )
+    return {"provider": "deterministic-opd-parser", "requires_review": True, "notice": notice, "profile": parsed}
 
 
 async def _gemini_vision_extract(*, raw_text: str, file_bytes: bytes | None, mime_type: str) -> dict[str, Any]:
